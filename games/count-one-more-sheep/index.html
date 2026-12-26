@@ -137,6 +137,8 @@ button:focus-visible { outline: 4px solid #ffe08a; outline-offset: 3px; }
   .share { max-height: 74vh; }
   #tip { font-size: 15px; padding: 5px 16px; max-width: 82vw; }
 }
+/* 矮一点的宽窗口（比如嵌在网页里）：钟和剩余时间并成一行，给提示腾地方 */
+@media (min-width: 560px) and (min-height: 521px) and (max-height: 600px) { #mid { flex-direction: row; gap: 14px; } }
 /* 不太高的屏幕：带工具栏的手机把卡片收紧，矮笔记本把周总结摆成左右两栏 */
 @media (max-width: 759px) and (min-height: 521px) and (max-height: 730px) {
   .card { padding: 17px 20px 20px; } .card h2 { margin: 0; font-size: 21px; } .duo > div:first-child > canvas:first-child { width: auto !important; height: 60px !important; }
@@ -149,7 +151,7 @@ button:focus-visible { outline: 4px solid #ffe08a; outline-offset: 3px; }
   .card.sum { width: min(100%, 780px); display: grid; grid-template-columns: auto 1fr; gap: 0 26px; align-items: center; } .sum .share { max-height: 76vh; }
 }
 @media (max-width: 376px) { .week button { width: 38px; } }
-@media (max-width: 350px) { .card { padding: 20px 17px 22px; } .card h2 { font-size: 20px; } .week button { width: 34px; } .btn.big { padding: 13px 34px 15px; } }
+@media (max-width: 350px) { #tip { padding: 6px 14px; line-height: 1.35; } .card { padding: 20px 17px 22px; } .card h2 { font-size: 20px; } .week button { width: 34px; } .btn.big { padding: 13px 34px 15px; } }
 .calm #hud.late #clock { animation: none; }
 @media (prefers-reduced-motion: reduce) { .card, .moons canvas, #hud.late #clock { animation: none; } #banner.on { animation-duration: 1.35s; } }
 </style>
@@ -2056,7 +2058,7 @@ function drawSky(V, night) {
   const { x, L } = V, dawn = clamp((night - .5) / .5, 0, 1);
   for (const s of V.stars) { const a = .55 + .45 * Math.sin(V.time * 1.7 + s.p); x.globalAlpha = a * (1 - dawn * .8); paintStar(x, s.x, s.y, s.R * (.9 + a * .25), s.c, s.a); } x.globalAlpha = 1;
   if (dawn > 0) { const g = x.createLinearGradient(0, L.top * .1, 0, L.top * 1.05); g.addColorStop(0, 'rgba(255,150,130,0)'); g.addColorStop(.6, `rgba(255,150,120,${dawn * .55})`); g.addColorStop(1, `rgba(255,214,140,${dawn * .95})`); x.fillStyle = g; x.fillRect(0, 0, L.vw, L.top + 20); }
-  const mx = lerp(L.vw * .13, L.vw * .87, night), half = (L.wide && L.vh <= 520 ? 190 : 125) + V.moonR, near = clamp(1.3 - Math.max(0, Math.abs(mx - L.vw / 2) - half) / 60, 0, 1), y0 = L.top * (.7 - Math.sin(night * Math.PI) * .2), my = lerp(y0, Math.max(y0, (V.hudH || 0) + V.moonR + 3), near), a = .5 * (1 - dawn * .6);      // 经过顶部文字底下时压低一点
+  const mx = lerp(L.vw * .13, L.vw * .87, night), half = (L.wide && (L.vh <= 520 || (L.vw >= 560 && L.vh <= 600)) ? 190 : 125) + V.moonR, near = clamp(1.3 - Math.max(0, Math.abs(mx - L.vw / 2) - half) / 60, 0, 1), y0 = L.top * (.7 - Math.sin(night * Math.PI) * .2), my = lerp(y0, Math.max(y0, (V.hudH || 0) + V.moonR + 3), near), a = .5 * (1 - dawn * .6);      // 经过顶部文字底下时压低一点
   if (V.title) return;                 // 标题里的月亮和字挂在一起
   glow(x, mx, my, V.moonR * 2.6, '#ffdc96', a); put(x, V.moon, mx, my, V.moonR / 92 * ART, V.moonR / 92 * ART, Math.sin(V.time * .5) * .05);
 }
@@ -2739,18 +2741,60 @@ function shareCard(best, total, rank) {
  * 8. 流程：标题 → 七个晚上 → 一周总结 → 羊数人
  * ============================================================ */
 const KEY = 'zaishuyizhi.v1';
-const blankSave = () => ({ best: [], picks: [], done: false, flip: { counted: 0, beds: 0 }, sound: true, calm: window.matchMedia('(prefers-reduced-motion: reduce)').matches, seen: {} });
-function loadSave() {
+const blankSave = () => ({ best: [], picks: [], done: false, flip: { counted: 0, beds: 0 }, sound: true, calm: window.matchMedia('(prefers-reduced-motion: reduce)').matches, seen: {}, week: 0, at: 0 });
+/** 不管从哪儿读来的存档，都先收拾干净再用 */
+function readSave(s) {
   const base = blankSave();
   try {
-    const s = JSON.parse(localStorage.getItem(KEY)); if (!s || typeof s !== 'object') return base;
+    if (!s || typeof s !== 'object') return base;
     const best = Array.isArray(s.best) ? s.best.slice(0, 7).map(b => b && Number.isFinite(b.hours) ? { hours: clamp(b.hours, 0, 8.5), moons: clamp(b.moons | 0, 0, 3), counted: b.counted | 0, most: b.most | 0, colors: (Array.isArray(b.colors) ? b.colors : []).filter(c => PAL.wool[c]).slice(0, 40) } : null) : [];
-    return { ...base, best, picks: Array.isArray(s.picks) ? s.picks.filter(id => id === null || ITEMS.some(i => i.id === id)).slice(0, 7) : [], done: !!s.done, flip: { counted: (s.flip && s.flip.counted) | 0, beds: (s.flip && s.flip.beds) | 0 }, sound: s.sound !== false, calm: !!s.calm, seen: s.seen && typeof s.seen === 'object' ? s.seen : {} };
+    return { ...base, best, picks: Array.isArray(s.picks) ? s.picks.filter(id => id === null || ITEMS.some(i => i.id === id)).slice(0, 7) : [], done: !!s.done, flip: { counted: (s.flip && s.flip.counted) | 0, beds: (s.flip && s.flip.beds) | 0 }, sound: s.sound !== false, calm: !!s.calm, seen: s.seen && typeof s.seen === 'object' ? s.seen : {}, week: Math.max(0, s.week | 0), at: Number.isFinite(s.at) ? s.at : 0 };
   } catch (e) { return base; }
 }
-const store = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* 存不了就当次有效 */ } };
-
+function loadSave() { try { return readSave(JSON.parse(localStorage.getItem(KEY))); } catch (e) { return blankSave(); } }
+/** 两份存档合成一份，谁的进度都不丢。从周一重新睡过的，以重睡之后的那周为准 */
+function mergeSave(a, b) {
+  const [old, now] = a.at <= b.at ? [a, b] : [b, a], out = { ...now, seen: { ...old.seen, ...now.seen }, flip: a.flip.counted >= b.flip.counted ? a.flip : b.flip };
+  const from = a.week === b.week ? null : a.week > b.week ? a : b; if (from) return { ...out, week: from.week, best: from.best, picks: from.picks, done: from.done };
+  const long = (p, q, pick) => Array.from({ length: Math.max(p.length, q.length) }, (_, i) => pick(p[i] || null, q[i] || null));
+  return { ...out, best: long(now.best, old.best, (p, q) => p && q ? (q.hours > p.hours ? q : p) : p || q), picks: long(now.picks, old.picks, (p, q) => p || q), done: a.done || b.done };
+}
 let save = loadSave();
+const store = () => { save.at = Date.now(); try { localStorage.setItem(KEY, JSON.stringify(save)); } catch (e) { /* 存不了就靠试玩页，再不行就当次有效 */ } Hub.push(); };
+
+/* ---------- 放在 Games Hub 里玩：浏览器不让这里存东西，请外面的试玩页代存。登录了存进账号，没登录存在这台设备上 ---------- */
+const Hub = {
+  api: null, ready: false, online: false, version: null, tries: 0, dirty: false, busy: false,
+  /** 找试玩页要存档接口。单独打开、或者嵌在别的网页里，就没有这回事 */
+  open() {
+    if (window.parent === window) return Promise.resolve();
+    return new Promise(ok => { const s = document.createElement('script'); s.src = '/games-hub-player.js'; s.onload = s.onerror = ok; document.head.append(s); })
+      .then(() => { Hub.api = window.GamesHubPlayer || null; return Hub.api && Hub.pull(); }).catch(() => {}).then(() => { Hub.ready = true; if (Hub.dirty) Hub.push(); });
+  },
+  /** 账号里的和这台设备上的都读回来，合进手里这份 */
+  async pull() {
+    const { saves, local } = Hub.api; Hub.tries++;
+    const [far, near] = await Promise.all([saves.load('主存档').then(r => ({ r }), () => null), local ? local.load('draft').then(r => JSON.parse(r.value), () => null).catch(() => null) : null]);
+    Hub.online = !!far; if (far) Hub.version = far.r ? far.r.version : null;
+    for (const s of [near, far && far.r && far.r.data]) if (s) Hub.adopt(readSave(s));
+    if (far && save.at && JSON.stringify(save) !== JSON.stringify(readSave(far.r && far.r.data))) Hub.dirty = true;      // 账号里的旧了，补上去
+  },
+  adopt(s) {
+    const was = JSON.stringify([save.best, save.done, save.flip]); save = mergeSave(save, s); if (!G.w) return;      // 还没开场，等会儿直接用
+    setCalm(); Sound.toggle(save.sound); if (G.mode === 'title' && JSON.stringify([save.best, save.done, save.flip]) !== was) toTitle();
+  },
+  /** 一次只写一份，写的时候又变了就接着写最新的 */
+  async push() {
+    Hub.dirty = true; if (!Hub.api || !Hub.ready || Hub.busy) return; Hub.busy = true;
+    while (Hub.dirty) {
+      Hub.dirty = false; if (Hub.api.local) await Hub.api.local.save('draft', JSON.stringify(save)).catch(() => {});
+      if (!Hub.online && Hub.tries < 4) await Hub.pull();
+      if (Hub.online && !await Hub.put()) { await Hub.pull(); if (Hub.online) Hub.online = await Hub.put(); }      // 别的设备先存过了：读回来合好再存
+    }
+    Hub.busy = false;
+  },
+  put: () => Hub.api.saves.save('主存档', JSON.parse(JSON.stringify(save)), Hub.version).then(r => { Hub.version = r.version; Hub.tries = 0; return true; }, () => false),
+};
 const V = createView($('c'));
 const G = { mode: 'title', w: null, night: 0, paused: false, ptr: null, timers: [], tut: null, demo: null, dpr: 2, q: { n: 0, slow: 0, avg: 0, was: 0 }, last: 0, yarnV: 0, reached: 0, touched: 0, flipOld: 0 };
 const sfx = (name, ...a) => Sound.play(name, ...a);
@@ -2783,7 +2827,7 @@ function restart(b) {
   const now = performance.now(), at = +b.dataset.at || 0;
   if (!at) { const old = b.textContent; b.dataset.at = now; b.textContent = '这周的记录会清掉，再点一次'; after(5, () => { b.dataset.at = ''; b.textContent = old; }); return; }
   if (now - at < 600) return;
-  Object.assign(save, { best: [], picks: [], done: false }); store(); leaveTitle(() => startNight(0));
+  Object.assign(save, { best: [], picks: [], done: false, week: save.week + 1 }); store(); leaveTitle(() => startNight(0));
 }
 /** 标题画面里羊只在空地上走，不钻到按钮底下 */
 function titleRoom() {
@@ -3131,7 +3175,8 @@ function start() {
 }
 /** 界面上的毛毡底纹。用短地址引用，长长的图片数据写进样式会让每张卡片都卡一下 */
 function cssFelt(name, c) { c.toBlob(b => { if (b) document.documentElement.style.setProperty(name, `url(${URL.createObjectURL(b)})`); }); }
-requestAnimationFrame(() => setTimeout(start, 0));      // 先让「羊正在赶来」画出来，再干重活
+/** 先让「羊正在赶来」画出来，再干重活。存档最多等两秒半，来晚了就开场以后再补上 */
+requestAnimationFrame(() => setTimeout(() => { Promise.race([Hub.open(), new Promise(r => setTimeout(r, 2500))]).then(() => setTimeout(start, 0)); }, 0));
 </script>
 </body>
 </html>
